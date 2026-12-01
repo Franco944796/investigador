@@ -1046,6 +1046,13 @@ a.cita:hover {
     0 0 22px color-mix(in srgb, var(--acento) 38%, transparent);
 }
 
+.redactor .fila:has(textarea[aria-invalid="true"]) {
+  border-color: var(--error);
+  box-shadow:
+    0 0 0 1px color-mix(in srgb, var(--error) 30%, transparent),
+    0 0 22px color-mix(in srgb, var(--error) 38%, transparent);
+}
+
 .opcion-redactor {
   display: flex;
   align-items: center;

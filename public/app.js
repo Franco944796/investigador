@@ -63,6 +63,31 @@ function mostrarAviso(mensaje) {
   aviso.hidden = !mensaje;
 }
 
+// Igual que MAX_TEMA y MAX_PREGUNTA en src/app.js. No se usa maxlength en el cuadro: recortaba
+// en silencio lo pegado y se investigaba un pedido incompleto.
+const MAX_TEMA = 6000;
+const MAX_PREGUNTA = 2000;
+let avisoDeLargo = false;
+
+function revisarLargo() {
+  const maximo = estado.conversacion ? MAX_PREGUNTA : MAX_TEMA;
+  const largo = limpiarPedido(texto.value).length;
+  const excedido = largo > maximo;
+  if (excedido) {
+    const cifra = (numero) => numero.toLocaleString("es-AR");
+    const que = estado.conversacion ? "La pregunta" : "El pedido";
+    mostrarAviso(
+      `${que} tiene ${cifra(largo)} caracteres y el máximo es ${cifra(maximo)}: ` +
+        "acortalo para poder enviarlo.",
+    );
+  } else if (avisoDeLargo) {
+    mostrarAviso("");
+  }
+  avisoDeLargo = excedido;
+  texto.setAttribute("aria-invalid", String(excedido));
+  return !excedido;
+}
+
 function mostrarApp(sesion) {
   entrada.hidden = true;
   app.hidden = false;
@@ -119,8 +144,7 @@ function actualizarRedactor() {
   botonEnviar.classList.toggle("principal", !estado.ocupada);
   botonEnviar.disabled = cerrada;
   texto.disabled = estado.ocupada || cerrada;
-  // Igual que MAX_TEMA y MAX_PREGUNTA en src/app.js.
-  texto.maxLength = enConversacion ? 2000 : 6000;
+  revisarLargo();
   $("#opcion-solo-web").hidden = enConversacion || !estado.soloWeb;
   texto.placeholder = estado.ocupada
     ? "Investigando… podés cerrar la página"
@@ -173,8 +197,15 @@ const elemento = (etiqueta, propiedades = {}, ...hijos) => {
   return nodo;
 };
 
-const tituloDe = (texto) =>
-  (texto.match(/^\s*Pregunta:[ \t]*(\S.*)$/im)?.[1] ?? texto.split("\n")[0]).slice(0, 140);
+const LARGO_TITULO = 140;
+
+function tituloDe(texto) {
+  const linea = (texto.match(/^\s*Pregunta:[ \t]*(\S.*)$/im)?.[1] ?? texto.split("\n")[0]).trim();
+  if (linea.length <= LARGO_TITULO) return linea;
+  const espacio = linea.lastIndexOf(" ", LARGO_TITULO);
+  const corte = espacio > LARGO_TITULO / 2 ? espacio : LARGO_TITULO;
+  return `${linea.slice(0, corte).replace(/[\s,;:.]+$/, "")}…`;
+}
 
 // El informe de una investigación no se muestra en el chat (Franco, 2026-11-16): se lee en «Ver
 // informe» o en el PDF. Las respuestas a las preguntas de seguimiento sí.
@@ -686,6 +717,10 @@ $("#redactor").addEventListener("submit", async (evento) => {
     return;
   }
 
+  if (!revisarLargo()) {
+    texto.focus();
+    return;
+  }
   const contenido = limpiarPedido(texto.value);
   if (contenido.length < 3) return;
   botonEnviar.disabled = true;
@@ -717,7 +752,10 @@ $("#redactor").addEventListener("submit", async (evento) => {
   }
 });
 
-texto.addEventListener("input", ajustarAltura);
+texto.addEventListener("input", () => {
+  ajustarAltura();
+  revisarLargo();
+});
 
 // En pantallas táctiles Enter hace salto de línea: no hay Shift cómodo para eso. Con varias
 // líneas (la plantilla) también, para no mandar un pedido a medio completar: cada investigación
@@ -736,6 +774,7 @@ $("#plantilla").addEventListener("click", () => {
     texto.value = PLANTILLA.replace("Pregunta: ", `Pregunta: ${texto.value.trim()}`);
   }
   ajustarAltura();
+  revisarLargo();
   texto.focus();
   const finDePregunta = texto.value.indexOf("\n");
   texto.setSelectionRange(finDePregunta, finDePregunta);
