@@ -26,7 +26,8 @@
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^6.5.438",
     "pdfmake": "^0.3.14",
-    "pg": "^8.23.1"
+    "pg": "^8.23.1",
+    "undici": "^8.12.4"
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.16",

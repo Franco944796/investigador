@@ -75,21 +75,39 @@ test("configuración: proveedores numerados con clave, o el endpoint único como
 });
 
 test("si el proveedor corta la respuesta por largo, se le pide que siga y se une el texto", async () => {
-  const original = globalThis.fetch;
   const pedidos = [];
-  globalThis.fetch = async (url, opciones) => {
+  const falso = async (url, opciones) => {
     const { messages } = JSON.parse(opciones.body);
     pedidos.push(messages);
     const [content, finish_reason] = pedidos.length === 1 ? ["Primera parte, ", "length"] : ["segunda parte.", "stop"];
     return new Response(JSON.stringify({ choices: [{ message: { content }, finish_reason }] }));
   };
-  try {
-    const llm = crearLLM([{ urlBase: "http://proveedor.test/v1", clave: "", modelo: "m" }]);
-    assert.equal(await llm.completar(PEDIDO), "Primera parte, segunda parte.");
-  } finally {
-    globalThis.fetch = original;
-  }
+  const llm = crearLLM([{ urlBase: "http://proveedor.test/v1", clave: "", modelo: "m" }], { fetch: falso });
+  assert.equal(await llm.completar(PEDIDO), "Primera parte, segunda parte.");
   assert.equal(pedidos.length, 2);
   assert.deepEqual(pedidos[1].slice(-2).map((mensaje) => mensaje.role), ["assistant", "user"]);
   assert.equal(pedidos[1].at(-2).content, "Primera parte, ");
+});
+
+test("si un proveedor responde sin JSON, el reintento va al siguiente", async () => {
+  const urls = [];
+  const falso = async (url) => {
+    urls.push(String(url));
+    const content = String(url).includes("uno.test") ? "No puedo ayudar con eso." : '{"consultas": ["a"]}';
+    return new Response(JSON.stringify({ choices: [{ message: { content }, finish_reason: "stop" }] }));
+  };
+  const llm = crearLLM(
+    [
+      { urlBase: "http://uno.test/v1", clave: "", modelo: "m" },
+      { urlBase: "http://dos.test/v1", clave: "", modelo: "m" },
+    ],
+    { fetch: falso },
+  );
+  assert.deepEqual(await llm.completarJSON(PEDIDO), { consultas: ["a"] });
+  assert.deepEqual(await llm.completarJSON(PEDIDO), { consultas: ["a"] });
+  assert.deepEqual(
+    urls.map((url) => new URL(url).host),
+    ["uno.test", "dos.test", "dos.test"],
+    "el que respondió bien queda como preferido",
+  );
 });

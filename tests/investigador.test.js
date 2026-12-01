@@ -12,6 +12,8 @@ import {
   seccionesPropuestas,
 } from "../src/investigador.js";
 import { promptRevision } from "../src/prompts.js";
+import { acortarConsulta } from "../src/busqueda.js";
+import { ErrorFormato } from "../src/llm.js";
 
 const OPCIONES = {
   consultasIniciales: 1,
@@ -1051,4 +1053,36 @@ test("enlaces caídos: se usa otro enlace vivo de la misma obra o la fuente se d
   const descartadas = eventos.filter((e) => e.tipo === "fuente" && e.datos.estado === "descartada");
   assert.deepEqual(descartadas.map((e) => [e.datos.motivo, e.datos.revisar]), [["el enlace ya no existe", undefined]]);
   assert.equal(conversacion.pendientes, undefined);
+});
+
+test("si el plan falla, la primera búsqueda es la pregunta acortada, no el pedido entero", async () => {
+  const buscadas = [];
+  const investigador = crearInvestigador({
+    llm: {
+      ...llmFijo,
+      completarJSON: async () => {
+        throw new ErrorFormato("El modelo no devolvió un JSON.");
+      },
+    },
+    opciones: OPCIONES,
+    buscar: async (consulta) => {
+      buscadas.push(consulta);
+      return { resultados: [{ titulo: "t", url: "https://a.test/1", contenido: LARGO }] };
+    },
+    leerPagina: async () => assert.fail("no hace falta leer"),
+  });
+  const pregunta = `¿${"palabra ".repeat(60)}final?`;
+  const tema = `${pregunta}\n\nContexto: ${"detalle ".repeat(400)}`;
+  const eventos = [];
+  await investigador.investigar(crearConversacion("id", "ana", tema), flujoDe(eventos));
+
+  assert.equal(buscadas.length, 1);
+  assert.ok(buscadas[0].length <= 300 && pregunta.startsWith(buscadas[0]), buscadas[0]);
+  assert.ok(eventos.some((e) => e.tipo === "aviso" && /no devolvió el plan/.test(e.datos.texto)));
+});
+
+test("las consultas largas se acortan en un espacio antes de los 300 caracteres", () => {
+  assert.equal(acortarConsulta("  costo   de\npaneles "), "costo de paneles");
+  const larga = acortarConsulta("palabra ".repeat(100));
+  assert.ok(larga.length <= 300 && larga.endsWith("palabra"));
 });

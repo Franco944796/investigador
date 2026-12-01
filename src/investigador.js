@@ -1,7 +1,9 @@
 import { ErrorFormato, ErrorLLM } from "./llm.js";
 import { direccionCorta, tituloLegible } from "../public/direcciones.js";
 import { graficoValido } from "../public/graficos.js";
+import { acortarConsulta } from "./busqueda.js";
 import { seleccionarPasajes, terminosDe } from "./pasajes.js";
+import { tituloDelPedido } from "./titulos.js";
 import {
   MAX_CUERPO,
   promptConclusiones,
@@ -890,7 +892,15 @@ export function crearInvestigador({
       } catch (error) {
         if (!(error instanceof ErrorFormato)) throw error;
       }
-      if (!cantidadDe(inicial)) inicial.web = [{ texto: conversacion.tema }];
+      if (!cantidadDe(inicial)) {
+        // El pedido entero no sirve de consulta: con la plantilla pasa los 1.500 caracteres que
+        // acepta Tavily.
+        const pregunta = tituloDelPedido(conversacion.tema).trim().split("\n")[0];
+        inicial.web = [{ texto: acortarConsulta(pregunta) }];
+        emitir("aviso", {
+          texto: "El modelo no devolvió el plan de búsquedas: empiezo con la pregunta y sigo en las rondas.",
+        });
+      }
 
       const idiomas =
         conversacion.idiomas?.length > 1 ? ` en ${nombresDe(conversacion.idiomas)}` : "";

@@ -4,6 +4,16 @@ import { parseHTML } from "linkedom";
 const LIMITE_MS = 20000;
 const PAUSA_DUCKDUCKGO_MS = 1200;
 const AGENTE = "Mozilla/5.0 (compatible; investigador/0.1)";
+// Tavily rechaza las consultas de más de 1.500 caracteres (responde 400) y DuckDuckGo corta las
+// direcciones largas que llegan desde servidores: una consulta útil cabe de sobra en 300.
+const MAX_CONSULTA = 300;
+
+export function acortarConsulta(texto) {
+  const limpio = texto.replace(/\s+/g, " ").trim();
+  if (limpio.length <= MAX_CONSULTA) return limpio;
+  const espacio = limpio.lastIndexOf(" ", MAX_CONSULTA);
+  return limpio.slice(0, espacio > MAX_CONSULTA / 2 ? espacio : MAX_CONSULTA).trim();
+}
 
 // DuckDuckGo no enlaza directo: envuelve el destino en /l/?uddg=<url codificada>.
 function destinoReal(href) {
@@ -132,6 +142,7 @@ export function crearBuscador({ tavilyClave, excluidos = [] }) {
   // Con `dominios`, la búsqueda se limita a esos sitios (y ahí no rige la lista de excluidos: si
   // el pedido nombra un sitio, se respeta). `reciente` limita al último año.
   return async function buscar(consulta, { cantidad, signal, dominios, reciente }) {
+    consulta = acortarConsulta(consulta);
     const permitido = (resultado) => dominios?.length || !excluido(resultado.url);
     if (tavilyClave) {
       try {

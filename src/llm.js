@@ -1,4 +1,5 @@
 import { setTimeout as esperar } from "node:timers/promises";
+import { Agent, fetch as fetchUndici } from "undici";
 
 const ESPERAS_MS = [2000, 5000, 10000, 20000, 40000];
 const ESPERA_MAXIMA_MS = 60000;
@@ -83,7 +84,15 @@ async function* leerEventos(cuerpo) {
 
 // Hay modelos gratuitos que tardan varios minutos en contestar (GLM, ~5 min para un pedido
 // corto): el límite es generoso y el orden de los proveedores pone primero a los rápidos.
-export function crearLLM(proveedores, { esperas = ESPERAS_MS, limiteMs = 30 * 60 * 1000 } = {}) {
+export function crearLLM(
+  proveedores,
+  { esperas = ESPERAS_MS, limiteMs = 30 * 60 * 1000, fetch = null } = {},
+) {
+  // El fetch de Node corta a los 300 s si el proveedor no manda los encabezados ("fetch failed",
+  // UND_ERR_HEADERS_TIMEOUT), y los modelos gratuitos a veces tardan más: el límite pasa a ser
+  // limiteMs. Agent y fetch salen del mismo paquete para no mezclarlo con el undici de Node.
+  const agente = new Agent({ headersTimeout: limiteMs, bodyTimeout: limiteMs });
+  const pedirHTTP = fetch ?? ((url, opciones) => fetchUndici(url, { ...opciones, dispatcher: agente }));
   const estados = proveedores.map((proveedor) => ({
     ...proveedor,
     nombre: new URL(proveedor.urlBase).host,
@@ -94,7 +103,7 @@ export function crearLLM(proveedores, { esperas = ESPERAS_MS, limiteMs = 30 * 60
   async function intentar(proveedor, cuerpo, signal, limiteMs) {
     let respuesta;
     try {
-      respuesta = await fetch(`${proveedor.urlBase}/chat/completions`, {
+      respuesta = await pedirHTTP(`${proveedor.urlBase}/chat/completions`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -201,6 +210,9 @@ export function crearLLM(proveedores, { esperas = ESPERAS_MS, limiteMs = 30 * 60
       return extraerJSON(await completar(mensajes, opciones));
     } catch (error) {
       if (!(error instanceof ErrorFormato)) throw error;
+      // El que contestó quedó como preferido: si respondió sin JSON (una negativa, texto vacío),
+      // repetirle el pedido suele dar lo mismo, así que el reintento va al siguiente.
+      preferido = (preferido + 1) % estados.length;
       return extraerJSON(await completar(mensajes, opciones));
     }
   }

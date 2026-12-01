@@ -47,7 +47,7 @@ services:
       - key: LLM_1_CLAVE
         sync: false
       - key: LLM_1_MODELO
-        value: nvidia/nemotron-3-ultra-550b-a55b,mistralai/mistral-large-4-1t-a52b,openai/gpt-oss-20b,z-ai/glm-5.3-flash
+        value: nvidia/nemotron-3-ultra-550b-a55b,mistralai/mistral-large-4-1t-a52b,z-ai/glm-5.3-flash
       - key: LLM_2_URL
         value: https://api.groq.com/openai/v1
       - key: LLM_2_CLAVE
