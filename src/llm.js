@@ -86,7 +86,7 @@ async function* leerEventos(cuerpo) {
 // corto): el límite es generoso y el orden de los proveedores pone primero a los rápidos.
 export function crearLLM(
   proveedores,
-  { esperas = ESPERAS_MS, limiteMs = 30 * 60 * 1000, fetch = null } = {},
+  { esperas = ESPERAS_MS, limiteMs = 30 * 60 * 1000, avisoCadaMs = 60 * 1000, fetch = null } = {},
 ) {
   // El fetch de Node corta a los 300 s si el proveedor no manda los encabezados ("fetch failed",
   // UND_ERR_HEADERS_TIMEOUT), y los modelos gratuitos a veces tardan más: el límite pasa a ser
@@ -100,7 +100,21 @@ export function crearLLM(
   }));
   let preferido = 0;
 
-  async function intentar(proveedor, cuerpo, signal, limiteMs) {
+  // Un modelo gratuito puede tardar hasta limiteMs en contestar, y hay varios en fila: mientras
+  // tanto se avisa a cuál se espera y hace cuánto, para que la investigación no quede en silencio.
+  function seguir(alDemorar) {
+    const pedido = { modelo: null, desde: 0, terminar: () => clearInterval(reloj) };
+    const reloj =
+      alDemorar &&
+      setInterval(() => {
+        if (!pedido.modelo) return;
+        alDemorar({ modelo: pedido.modelo, segundos: Math.round((Date.now() - pedido.desde) / 1000) });
+      }, avisoCadaMs);
+    return pedido;
+  }
+
+  async function intentar(proveedor, cuerpo, signal, limiteMs, pedido) {
+    Object.assign(pedido, { modelo: proveedor.modelo, desde: Date.now() });
     let respuesta;
     try {
       respuesta = await pedirHTTP(`${proveedor.urlBase}/chat/completions`, {
@@ -133,7 +147,7 @@ export function crearLLM(
   // Una vuelta prueba cada proveedor que no esté descansando, empezando por el último que
   // respondió bien. Cualquier fallo pasa al siguiente: lo que uno rechaza (cupo, tamaño del
   // pedido, clave) otro puede aceptarlo.
-  async function darVuelta(cuerpo, signal, limiteMs, descansoMs) {
+  async function darVuelta(cuerpo, signal, limiteMs, descansoMs, pedido) {
     let error = new ErrorLLM(
       estados.length
         ? "Todos los proveedores de modelos están sin cupo."
@@ -147,7 +161,7 @@ export function crearLLM(
         reintentable = true;
         continue;
       }
-      const resultado = await intentar(proveedor, cuerpo, signal, limiteMs);
+      const resultado = await intentar(proveedor, cuerpo, signal, limiteMs, pedido);
       if (resultado.respuesta) {
         preferido = indice;
         return resultado;
@@ -161,11 +175,18 @@ export function crearLLM(
     return { error, reintentable };
   }
 
-  async function solicitar(cuerpo, { signal, alEsperar }) {
+  async function solicitar(cuerpo, { signal, alEsperar, pedido }) {
     for (let intento = 0; ; intento++) {
       const pausa = esperas[intento];
-      const { respuesta, error, reintentable } = await darVuelta(cuerpo, signal, limiteMs, pausa ?? 0);
+      const { respuesta, error, reintentable } = await darVuelta(
+        cuerpo,
+        signal,
+        limiteMs,
+        pausa ?? 0,
+        pedido,
+      );
       if (respuesta) return respuesta;
+      pedido.modelo = null;
       if (!reintentable || pausa === undefined) throw error;
       const descansos = estados
         .map((estado) => estado.descansaHasta - Date.now())
@@ -179,28 +200,33 @@ export function crearLLM(
 
   // Cada proveedor tiene su propio tope de largo de respuesta: si corta el texto ahí
   // (finish_reason "length"), se le pide que siga donde quedó en vez de entregar una sección trunca.
-  async function completar(mensajes, { signal, alEsperar, temperatura = 0.3 } = {}) {
+  async function completar(mensajes, { signal, alEsperar, alDemorar, temperatura = 0.3 } = {}) {
     let texto = "";
-    let pedido = mensajes;
-    for (let tramo = 0; tramo <= CONTINUACIONES; tramo++) {
-      const respuesta = await solicitar(
-        { messages: pedido, temperature: temperatura },
-        { signal, alEsperar },
-      );
-      const opcion = (await respuesta.json()).choices?.[0];
-      const parte = opcion?.message?.content;
-      if (typeof parte !== "string") {
-        if (texto) break;
-        throw new ErrorLLM("El modelo devolvió una respuesta vacía.");
+    let enviados = mensajes;
+    const pedido = seguir(alDemorar);
+    try {
+      for (let tramo = 0; tramo <= CONTINUACIONES; tramo++) {
+        const respuesta = await solicitar(
+          { messages: enviados, temperature: temperatura },
+          { signal, alEsperar, pedido },
+        );
+        const opcion = (await respuesta.json()).choices?.[0];
+        const parte = opcion?.message?.content;
+        if (typeof parte !== "string") {
+          if (texto) break;
+          throw new ErrorLLM("El modelo devolvió una respuesta vacía.");
+        }
+        const visible = quitarPensamiento(parte);
+        texto += visible;
+        if (opcion.finish_reason !== "length" || !visible.trim()) break;
+        enviados = [
+          ...mensajes,
+          { role: "assistant", content: texto },
+          { role: "user", content: CONTINUAR },
+        ];
       }
-      const visible = quitarPensamiento(parte);
-      texto += visible;
-      if (opcion.finish_reason !== "length" || !visible.trim()) break;
-      pedido = [
-        ...mensajes,
-        { role: "assistant", content: texto },
-        { role: "user", content: CONTINUAR },
-      ];
+    } finally {
+      pedido.terminar();
     }
     return texto.trim();
   }
@@ -217,11 +243,16 @@ export function crearLLM(
     }
   }
 
-  async function completarEnVivo(mensajes, { signal, alEsperar, alRecibir, temperatura = 0.4 } = {}) {
+  async function completarEnVivo(
+    mensajes,
+    { signal, alEsperar, alDemorar, alRecibir, temperatura = 0.4 } = {},
+  ) {
+    // En vivo el texto que va llegando ya muestra que avanza: solo se avisa hasta que empieza.
+    const pedido = seguir(alDemorar);
     const respuesta = await solicitar(
       { messages: mensajes, temperature: temperatura, stream: true },
-      { signal, alEsperar },
-    );
+      { signal, alEsperar, pedido },
+    ).finally(pedido.terminar);
 
     let crudo = "";
     let emitido = "";

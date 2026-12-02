@@ -98,18 +98,38 @@ const app = crearApp({
   generarPDF,
   extraerTextoPDF: generarPDF.extraerTexto,
   saldos,
+  anotar: console.log,
 });
 
 // Render duerme el servicio tras 15 minutos sin pedidos entrantes, aunque haya una
 // investigación corriendo: mientras la haya, el servidor se pide a sí mismo por la URL pública.
 if (config.urlPublica) {
   setInterval(
-    () => {
-      if (app.locals.hayTrabajo()) fetch(`${config.urlPublica}/salud`).catch(() => {});
+    async () => {
+      if (!app.locals.hayTrabajo()) return;
+      // El resultado queda en los registros: si Render duerme el servicio igual, se ve si la
+      // visita salió y qué recibió.
+      try {
+        const respuesta = await fetch(`${config.urlPublica}/salud`, {
+          signal: AbortSignal.timeout(60000),
+        });
+        await respuesta.arrayBuffer();
+        console.log(`Visita propia: ${respuesta.status}`);
+      } catch (error) {
+        console.error(`Visita propia: falló (${error.cause?.code || error.message})`);
+      }
     },
     10 * 60 * 1000,
   );
 }
+
+// Render avisa con SIGTERM antes de apagar el proceso (al dormirlo o al redesplegar): se guarda lo
+// avanzado, para que al retomar no se repita lo de los últimos minutos.
+process.on("SIGTERM", async () => {
+  console.log(`Apagado pedido (SIGTERM)${app.locals.hayTrabajo() ? " con una tarea en curso" : ""}`);
+  await Promise.race([app.locals.guardarEnCurso(), new Promise((listo) => setTimeout(listo, 10000))]);
+  process.exit(0);
+});
 
 app.listen(config.puerto, config.host, () => {
   console.log(`Investigador en http://${config.host}:${config.puerto}`);

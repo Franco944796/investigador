@@ -21,6 +21,7 @@ const MAX_PREGUNTA = 2000;
 // horas generaba más de 100 MB de escrituras en Neon por investigación.
 const GUARDADO_MS = 120000;
 const RETENER_EN_MEMORIA_MS = 10 * 60 * 1000;
+const HITOS = new Set(["inicio", "retomada", "etapa", "fin", "error", "cancelada"]);
 const ESTADO_FINAL = { completa: "lista", fallida: "fallida", cancelada: "cancelada" };
 
 // Se retoma una investigación que se cortó (reinicio del servidor), falló o se detuvo a mano,
@@ -225,6 +226,7 @@ export function crearApp({
   generarPDF,
   extraerTextoPDF,
   saldos,
+  anotar = () => {},
 }) {
   // Los últimos PDF armados (hasta ~4 MB cada uno), para no rearmarlos en cada descarga. Viven en
   // memoria: tras un reinicio se arman de nuevo.
@@ -272,10 +274,19 @@ export function crearApp({
     const ultimo = conversacion.eventos.at(-1);
     if (tipo === "texto" && ultimo?.tipo === "texto") {
       ultimo.datos = { delta: ultimo.datos.delta + datos.delta };
+    } else if (tipo === "demora" && ultimo?.tipo === "demora") {
+      // Llega una por minuto mientras un modelo no contesta: se guarda solo la última.
+      ultimo.datos = datos;
     } else {
       conversacion.eventos.push({ tipo, datos });
     }
     if (tipo === "etapa") conversacion.etapa = datos.texto;
+    // En los registros del servidor queda por dónde iba cada tarea: si el servicio se duerme o se
+    // reinicia, es lo único que se puede mirar después.
+    if (HITOS.has(tipo)) {
+      const detalle = datos.texto || datos.mensaje;
+      anotar(`${conversacion.id.slice(0, 8)} ${tipo}${detalle ? `: ${detalle}` : ""}`);
+    }
     conversacion.actualizada = Date.now();
     for (const enviar of conversacion.suscriptores) enviar(tipo, datos);
     programarGuardado(conversacion);
@@ -379,6 +390,8 @@ export function crearApp({
   app.disable("x-powered-by");
   if (config.confiarEnProxy) app.set("trust proxy", config.confiarEnProxy);
   app.locals.hayTrabajo = () => [...activas.values()].some((conversacion) => conversacion.ocupada);
+  app.locals.guardarEnCurso = () =>
+    Promise.all([...activas.values()].filter((conversacion) => conversacion.ocupada).map(guardar));
 
   app.use((req, res, next) => {
     res.set({

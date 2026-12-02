@@ -524,7 +524,7 @@ export function crearInvestigador({
 
   // Devuelve "util" si la fuente se leyó y aporta, "sin-acceso" si trata el tema detrás de un muro
   // (cuenta como aporte de su búsqueda: hay información, aunque no se pueda leer) o null.
-  async function analizar(conversacion, candidata, { emitir, signal, alEsperar }) {
+  async function analizar(conversacion, candidata, { emitir, signal, alEsperar, alDemorar }) {
     const id = ++conversacion.candidatas;
     emitir("fuente", {
       id,
@@ -544,7 +544,7 @@ export function crearInvestigador({
             { titulo, url: candidata.url, texto: pagina.texto },
             conversacion.aspectos,
           ),
-          { signal, alEsperar },
+          { signal, alEsperar, alDemorar },
         );
       } catch (error) {
         if (signal.aborted) throw error;
@@ -679,6 +679,7 @@ export function crearInvestigador({
     emitir,
     signal,
     alEsperar: (segundos) => emitir("espera", { segundos }),
+    alDemorar: (demora) => emitir("demora", demora),
   });
 
   // Con `retomar`, sigue una investigación cortada (reinicio del servidor, error) desde lo último

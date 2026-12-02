@@ -34,13 +34,14 @@ export async function levantar({
   urlLLM,
   entorno = {},
   demoraLectorMs = 0,
+  avisoCadaMs,
   saldos,
   pdf = generarPDF,
   extraerTextoPDF = crearGeneradorAparte().extraerTexto,
 }) {
   const config = leerConfig(entorno);
   const investigador = crearInvestigador({
-    llm: crearLLM([{ urlBase: urlLLM, clave: "", modelo: "auto" }], { esperas: [5, 5] }),
+    llm: crearLLM([{ urlBase: urlLLM, clave: "", modelo: "auto" }], { esperas: [5, 5], avisoCadaMs }),
     buscar: buscarSimulado,
     leerPagina: crearLectorSimulado({ demoraMs: demoraLectorMs }),
     opciones: config.investigacion,

@@ -240,6 +240,30 @@ test("detrás de Cloudflare, el bloqueo por intentos usa CF-Connecting-IP y no e
   assert.equal((await entrar("codigo-de-ana", "198.51.100.4", 1)).status, 200, "otra IP no queda bloqueada");
 });
 
+test("con un modelo lento el progreso dice a cuál se espera, sin acumular avisos seguidos", async () => {
+  const lento = await iniciarLLMSimulado({ demoraMs: 60, fallaPrimero: false });
+  const { servidor, base: direccion } = await levantar({
+    acceso: crearAcceso("ana:codigo-de-ana:0"),
+    almacen: crearAlmacenMemoria(),
+    urlLLM: lento.urlBase,
+    entorno: ENTORNO,
+    avisoCadaMs: 15,
+  });
+  cerrar.push(servidor, { close: lento.cerrar });
+  const ana = cliente(direccion);
+  await ana.entrar("codigo-de-ana");
+  const { conversacion } = await (await ana.investigar("Tema de prueba")).json();
+  const { eventos } = await ana.eventos(conversacion);
+  assert.equal(eventos.at(-1).tipo, "fin");
+  const demoras = eventos.filter((evento) => evento.tipo === "demora");
+  assert.ok(demoras.length > 0);
+  assert.ok(demoras.every(({ datos }) => datos.modelo === "auto" && datos.segundos >= 0));
+  // El flujo en vivo manda todas; lo guardado, que es lo que se repite al reconectar, solo la última.
+  const repetidos = (await ana.eventos(conversacion, { hastaListo: true })).eventos.map((evento) => evento.tipo);
+  assert.ok(repetidos.includes("demora"));
+  assert.ok(repetidos.every((tipo, i) => tipo !== "demora" || repetidos[i - 1] !== "demora"));
+});
+
 test("el estado informa los saldos de búsqueda solo con sesión", async () => {
   const estado = { web: { usadas: 206, limite: 1000 }, papers: { busquedas: 987, renuevaEnSegundos: 3600 } };
   const { servidor, base: direccion } = await levantar({

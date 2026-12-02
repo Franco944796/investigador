@@ -232,6 +232,7 @@ function agregarRespuesta(pregunta = "", { esInvestigacion = false } = {}) {
   let inicio = null;
   let final = null;
   let terminada = false;
+  let etapaActual = etapa.textContent;
   let reloj = setInterval(() => contar(), 30000);
 
   mensajes.append(nodo);
@@ -392,8 +393,14 @@ function agregarRespuesta(pregunta = "", { esInvestigacion = false } = {}) {
           reanudar.hidden = true;
           contar();
         }
-        if (tipo === "etapa") etapa.textContent = datos.texto;
+        if (tipo === "etapa") etapaActual = datos.texto;
+        // Cualquier avance borra el aviso de demora y vuelve a mostrar la etapa.
+        if (!terminada && tipo !== "espera") etapa.textContent = etapaActual;
         if (tipo === "espera") etapa.textContent = `Esperando cupo del proveedor (${datos.segundos} s)`;
+        if (tipo === "demora" && !terminada) {
+          const minutos = Math.max(1, Math.round(datos.segundos / 60));
+          etapa.textContent = `${etapaActual} · esperando al modelo ${datos.modelo.split("/").pop()} (${minutos} min)`;
+        }
         if (tipo === "aviso") agregarNota("Aviso", datos.texto);
         if (tipo === "aspectos" && Array.isArray(datos.lista)) agregarAspectos(datos);
         if (tipo === "consulta") {

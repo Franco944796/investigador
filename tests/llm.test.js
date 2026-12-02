@@ -111,3 +111,26 @@ test("si un proveedor responde sin JSON, el reintento va al siguiente", async ()
     "el que respondió bien queda como preferido",
   );
 });
+
+test("mientras un modelo no contesta se avisa a cuál se espera, y al terminar deja de avisar", async () => {
+  const demoras = [];
+  const lento = async (url, opciones) => {
+    const { model } = JSON.parse(opciones.body);
+    await new Promise((listo) => setTimeout(listo, model === "lento" ? 130 : 0));
+    if (model === "lento") return new Response("{}", { status: 503 });
+    return new Response(JSON.stringify({ choices: [{ message: { content: "Listo." }, finish_reason: "stop" }] }));
+  };
+  const llm = crearLLM(
+    [
+      { urlBase: "http://uno.test/v1", clave: "", modelo: "lento" },
+      { urlBase: "http://dos.test/v1", clave: "", modelo: "rapido" },
+    ],
+    { fetch: lento, avisoCadaMs: 40 },
+  );
+  assert.equal(await llm.completar(PEDIDO, { alDemorar: (demora) => demoras.push(demora) }), "Listo.");
+  assert.ok(demoras.length >= 2, "avisa más de una vez mientras espera");
+  assert.ok(demoras.every(({ modelo, segundos }) => modelo === "lento" && Number.isInteger(segundos)));
+  const avisadas = demoras.length;
+  await new Promise((listo) => setTimeout(listo, 120));
+  assert.equal(demoras.length, avisadas);
+});
